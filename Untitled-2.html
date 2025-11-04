@@ -1,0 +1,235 @@
+<!--
+Simple static Weather App (single-file)
+- Uses Nominatim (OpenStreetMap) for geocoding (no API key)
+- Uses Open-Meteo for weather (no API key)
+
+How to host on GitHub Pages (quick):
+1. Create a new GitHub repository (public or private).
+2. Add this file as `index.html` in the repository root.
+3. Commit and push to the default branch (usually `main`).
+4. In repository Settings -> Pages, select the branch (main) and folder (root) and Save.
+5. Your site will be available at `https://<your-username>.github.io/<repo-name>/` within a minute or two.
+
+Notes:
+- This app is fully client-side and requires no build tool.
+- No API keys required.
+- If you want prettier styling, replace CSS with Tailwind or your own styles.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Simple Weather App</title>
+  <style>
+    :root{--bg:#0f172a;--card:#0b1220;--muted:#94a3b8;--accent:#60a5fa}
+    *{box-sizing:border-box;font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial}
+    body{margin:0;min-height:100vh;background:linear-gradient(180deg,#071025 0%,var(--bg) 100%);color:#e6eef8;display:flex;align-items:center;justify-content:center;padding:28px}
+    .app{width:100%;max-width:760px}
+    .card{background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));border-radius:12px;padding:18px;box-shadow:0 6px 18px rgba(2,6,23,0.6)}
+    header{display:flex;align-items:center;gap:12px}
+    h1{margin:0;font-size:20px}
+    .controls{display:flex;gap:8px;margin-top:14px}
+    input[type=text]{flex:1;padding:10px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:inherit}
+    button{padding:10px 12px;border-radius:8px;border:0;background:var(--accent);color:#07203a;font-weight:600;cursor:pointer}
+    button.secondary{background:transparent;color:var(--muted);border:1px solid rgba(255,255,255,0.04)}
+    .meta{margin-top:14px;color:var(--muted);font-size:13px}
+    .weather{display:grid;grid-template-columns:120px 1fr;gap:12px;margin-top:16px;align-items:center}
+    .icon{font-size:56px;display:flex;align-items:center;justify-content:center;height:120px;width:120px;border-radius:12px;background:rgba(255,255,255,0.02)}
+    .details{display:flex;flex-direction:column;gap:6px}
+    .temp{font-size:36px;font-weight:700}
+    .desc{font-size:15px;color:var(--muted)}
+    .forecast{display:flex;gap:8px;margin-top:12px}
+    .day{flex:1;background:rgba(255,255,255,0.02);padding:10px;border-radius:10px;text-align:center}
+    .small{font-size:12px;color:var(--muted)}
+    footer{margin-top:16px;color:var(--muted);font-size:13px;text-align:center}
+    @media (max-width:520px){.weather{grid-template-columns:1fr}.icon{height:96px;width:96px}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card">
+      <header>
+        <div>
+          <h1>Simple Weather App</h1>
+          <div class="meta">Search any city — powered by OpenStreetMap & Open-Meteo (no API keys)</div>
+        </div>
+      </header>
+
+      <div class="controls">
+        <input id="cityInput" type="text" placeholder="Enter city (e.g. London, Mumbai)" value="New York" />
+        <button id="searchBtn">Search</button>
+        <button id="locBtn" class="secondary">Use my location</button>
+      </div>
+
+      <div id="status" class="meta" style="display:none;margin-top:12px"></div>
+
+      <div id="result" style="display:none">
+        <div class="weather">
+          <div class="icon" id="icon">☀️</div>
+          <div class="details">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div>
+                <div id="place" style="font-weight:700;font-size:16px">—</div>
+                <div id="time" class="small">—</div>
+              </div>
+              <div style="text-align:right">
+                <div id="temp" class="temp">—°C</div>
+                <div id="feels" class="small">Feels like —°C</div>
+              </div>
+            </div>
+            <div id="desc" class="desc">—</div>
+            <div class="forecast" id="forecast"></div>
+          </div>
+        </div>
+      </div>
+
+      <footer>
+        <small>Instructions: type a city name and press Search. For best results, use a city + country (e.g. "Paris, FR").</small>
+      </footer>
+    </div>
+  </div>
+
+<script>
+// Helper: show text in status area
+const status = document.getElementById('status');
+function setStatus(txt, show=true){ status.style.display = show? 'block':'none'; status.textContent = txt }
+
+// Map Open-Meteo weathercode to emoji + description
+const weatherCodes = {
+  0: ['☀️','Clear sky'],
+  1: ['🌤️','Mainly clear'],
+  2: ['⛅','Partly cloudy'],
+  3: ['☁️','Overcast'],
+  45: ['🌫️','Fog'],
+  48: ['🌫️','Depositing rime fog'],
+  51: ['🌦️','Drizzle light'],
+  53: ['🌦️','Drizzle moderate'],
+  55: ['🌧️','Drizzle dense'],
+  56: ['🌧️','Freezing drizzle light'],
+  57: ['🌧️','Freezing drizzle dense'],
+  61: ['🌧️','Rain slight'],
+  63: ['🌧️','Rain moderate'],
+  65: ['🌧️','Rain heavy'],
+  66: ['🌧️','Freezing rain light'],
+  67: ['🌧️','Freezing rain heavy'],
+  71: ['❄️','Snow slight'],
+  73: ['❄️','Snow moderate'],
+  75: ['❄️','Snow heavy'],
+  77: ['❄️','Snow grains'],
+  80: ['🌦️','Rain showers slight'],
+  81: ['🌧️','Rain showers moderate'],
+  82: ['🌧️','Rain showers violent'],
+  85: ['❄️','Snow showers slight'],
+  86: ['❄️','Snow showers heavy'],
+  95: ['⛈️','Thunderstorm'],
+  96: ['⛈️','Thunderstorm with hail light'],
+  99: ['⛈️','Thunderstorm with hail heavy']
+}
+
+function codeToLabel(code){ return weatherCodes[code] || ['❓','Unknown'] }
+
+async function geocodeCity(q){
+  const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=1`;
+  const res = await fetch(url, {headers:{'Accept':'application/json'}});
+  if(!res.ok) throw new Error('Geocoding failed');
+  const js = await res.json();
+  if(!js || !js.length) return null;
+  const p = js[0];
+  return {lat: parseFloat(p.lat), lon: parseFloat(p.lon), display_name: p.display_name};
+}
+
+async function fetchWeather(lat, lon){
+  // Request current weather + daily forecast for 3 days
+  const params = new URLSearchParams({latitude:lat,longitude:lon,timezone:'auto',current_weather:'true',daily:'temperature_2m_max,temperature_2m_min,weathercode'});
+  const url = `https://api.open-meteo.com/v1/forecast?${params.toString()}`;
+  const res = await fetch(url);
+  if(!res.ok) throw new Error('Weather fetch failed');
+  return await res.json();
+}
+
+function showResult(place, weather){
+  document.getElementById('result').style.display = 'block';
+  const iconEl = document.getElementById('icon');
+  const tmpEl = document.getElementById('temp');
+  const placeEl = document.getElementById('place');
+  const timeEl = document.getElementById('time');
+  const descEl = document.getElementById('desc');
+  const feelsEl = document.getElementById('feels');
+  const forecastEl = document.getElementById('forecast');
+
+  const c = weather.current_weather;
+  const [em, text] = codeToLabel(c.weathercode);
+  iconEl.textContent = em;
+  tmpEl.textContent = Math.round(c.temperature) + '°C';
+  feelsEl.textContent = `Wind ${Math.round(c.windspeed)} km/h, dir ${Math.round(c.winddirection)}°`;
+  placeEl.textContent = place;
+  timeEl.textContent = `Observed at ${new Date(c.time).toLocaleString()}`;
+  descEl.textContent = text;
+
+  // build forecast cards (3 days)
+  forecastEl.innerHTML = '';
+  if(weather.daily && weather.daily.time){
+    const days = weather.daily.time.slice(0,3);
+    for(let i=0;i<days.length;i++){
+      const day = days[i];
+      const wcode = weather.daily.weathercode[i];
+      const [e,t] = codeToLabel(wcode);
+      const tmax = Math.round(weather.daily.temperature_2m_max[i]);
+      const tmin = Math.round(weather.daily.temperature_2m_min[i]);
+      const el = document.createElement('div'); el.className='day';
+      el.innerHTML = `<div style=font-weight:700>${new Date(day).toLocaleDateString(undefined,{weekday:'short'})}</div><div style="font-size:24px">${e}</div><div class=small>${t}</div><div style='margin-top:6px'>${tmax}° / ${tmin}°</div>`;
+      forecastEl.appendChild(el);
+    }
+  }
+}
+
+async function searchCity(q){
+  try{
+    setStatus('Geocoding place...');
+    const place = await geocodeCity(q);
+    if(!place){ setStatus('Could not find that place — try different spelling or add a country (e.g. "Springfield, US").'); return }
+    setStatus('Fetching weather for ' + place.display_name + ' ...');
+    const weather = await fetchWeather(place.lat, place.lon);
+    setStatus('');
+    showResult(place.display_name, weather);
+  }catch(err){ console.error(err); setStatus('Error: ' + (err.message||err)); }
+}
+
+// DOM wiring
+document.getElementById('searchBtn').addEventListener('click', ()=>{
+  const q = document.getElementById('cityInput').value.trim();
+  if(!q) return setStatus('Please enter a city name.');
+  document.getElementById('result').style.display='none';
+  searchCity(q);
+});
+
+// Enter key
+document.getElementById('cityInput').addEventListener('keydown', (e)=>{ if(e.key === 'Enter') document.getElementById('searchBtn').click(); });
+
+// Use geolocation
+document.getElementById('locBtn').addEventListener('click', ()=>{
+  if(!navigator.geolocation) return setStatus('Geolocation is not supported by your browser.');
+  setStatus('Getting your location — please allow access...');
+  navigator.geolocation.getCurrentPosition(async (pos)=>{
+    const lat = pos.coords.latitude, lon = pos.coords.longitude;
+    try{
+      setStatus('Reverse-geocoding your coordinates...');
+      // Use Nominatim reverse geocoding
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`);
+      const j = await r.json();
+      const display = j.display_name || `${lat.toFixed(3)}, ${lon.toFixed(3)}`;
+      setStatus('Fetching weather for your location...');
+      const weather = await fetchWeather(lat, lon);
+      setStatus('');
+      showResult(display, weather);
+    }catch(err){ console.error(err); setStatus('Error: ' + err.message); }
+  }, (err)=>{ console.error(err); setStatus('Could not get location: ' + err.message); });
+});
+
+// Auto-search initial value
+window.addEventListener('load', ()=>{ document.getElementById('searchBtn').click(); });
+</script>
+</body>
+</html>
